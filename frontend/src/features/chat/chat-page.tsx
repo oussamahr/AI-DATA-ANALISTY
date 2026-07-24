@@ -975,6 +975,62 @@ export function ChatPage() {
               </div>
 
               {selectedDataset && (
+                <div className="space-y-2">
+                  <Label>AI Actions</Label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="text-xs"
+                      onClick={() => sendMessageWithContent(`Clean the ${selectedDataset.name} dataset. Remove duplicates, handle missing values, and fix data types.`)}
+                    >
+                      Clean Data
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="text-xs"
+                      onClick={() => sendMessageWithContent(`Generate insights for the ${selectedDataset.name} dataset. Focus on correlations, anomalies, and key patterns.`)}
+                    >
+                      Generate Insights
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="text-xs"
+                      onClick={() => sendMessageWithContent(`Detect anomalies in the ${selectedDataset.name} dataset. Look for outliers, unusual patterns, and potential fraud signals.`)}
+                    >
+                      Detect Anomalies
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="text-xs"
+                      onClick={() => sendMessageWithContent(`Recommend the best visualizations for the ${selectedDataset.name} dataset.`)}
+                    >
+                      Recommend Charts
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="text-xs"
+                      onClick={() => sendMessageWithContent(`Forecast future trends for the ${selectedDataset.name} dataset. Identify the best time series column and target metric.`)}
+                    >
+                      Forecast
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="text-xs"
+                      onClick={() => sendMessageWithContent(`Generate a Python analysis pipeline for the ${selectedDataset.name} dataset with exploratory data analysis and visualizations.`)}
+                    >
+                      Python Pipeline
+                    </Button>
+                  </div>
+                </div>
+              )}
+
+              {selectedDataset && (
                 <div className="rounded-lg bg-muted/30 p-3 space-y-2">
                   <p className="text-xs text-muted">
                     The AI has full context including: column types, statistics, correlations, outliers, distributions, and data quality scores.

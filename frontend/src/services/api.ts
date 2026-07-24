@@ -38,6 +38,13 @@ import type {
   BusinessInsightsResponse,
   ForecastingSuggestionsRequest,
   ForecastingSuggestionsResponse,
+  CleaningPlanRequest,
+  CleaningExecuteResponse,
+  ForecastResponse,
+  AnomalyResponse,
+  ChartRecommendationsResponse,
+  NLQueryResponse,
+  SQLExplainResponse,
 } from "@/types";
 
 const API_BASE = "/api";
@@ -584,6 +591,43 @@ class ApiService {
 
   async suggestForecastingApproach(datasetId: string, request: ForecastingSuggestionsRequest) {
     const { data } = await this.client.post<ForecastingSuggestionsResponse>(`/ai/forecast/suggestions/${datasetId}`, request);
+    return data;
+  }
+
+  // ==================== AI Data Actions ====================
+
+  async suggestCleaningPlan(datasetId: string) {
+    const { data } = await this.client.get<CleaningPlanRequest>(`/ai/cleaning/plan/${datasetId}`);
+    return data;
+  }
+
+  async executeCleaningPlan(datasetId: string, plan: CleaningPlanRequest) {
+    const { data } = await this.client.post<CleaningExecuteResponse>(`/ai/cleaning/execute/${datasetId}`, plan);
+    return data;
+  }
+
+  async forecast(datasetId: string, request: { column: string; periods: number; frequency?: string }) {
+    const { data } = await this.client.post<ForecastResponse>(`/ai/forecast/${datasetId}`, request);
+    return data;
+  }
+
+  async detectAnomalies(datasetId: string) {
+    const { data } = await this.client.get<AnomalyResponse>(`/ai/anomalies/${datasetId}`);
+    return data;
+  }
+
+  async recommendCharts(datasetId: string) {
+    const { data } = await this.client.get<ChartRecommendationsResponse>(`/ai/charts/recommend/${datasetId}`);
+    return data;
+  }
+
+  async naturalLanguageQuery(datasetId: string, question: string) {
+    const { data } = await this.client.post<NLQueryResponse>(`/ai/nlq/${datasetId}`, { question });
+    return data;
+  }
+
+  async explainSQL(sql: string) {
+    const { data } = await this.client.post<SQLExplainResponse>(`/ai/sql/explain`, { sql });
     return data;
   }
 

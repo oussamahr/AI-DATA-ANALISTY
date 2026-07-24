@@ -396,3 +396,73 @@ export interface ForecastingSuggestionsResponse {
   general_guidance: string;
   data_prep_steps: string[];
 }
+
+export interface CleaningPlanRequest {
+  actions: CleaningAction[];
+}
+
+export interface CleaningAction {
+  column: string;
+  action: string;
+  parameters?: Record<string, any>;
+}
+
+export interface CleaningExecuteResponse {
+  success: boolean;
+  rows_affected: number;
+  cleaned_data_preview: Record<string, any>[];
+}
+
+export interface ForecastResponse {
+  forecast: ForecastPoint[];
+  trend: string;
+  seasonality_detected: boolean;
+  model_used: string;
+  accuracy_metrics: Record<string, number>;
+}
+
+export interface ForecastPoint {
+  date: string;
+  value: number;
+  lower_bound?: number;
+  upper_bound?: number;
+}
+
+export interface AnomalyResponse {
+  point_anomalies: AnomalyPoint[];
+  contextual_anomalies: AnomalyPoint[];
+  collective_anomalies: AnomalyPoint[];
+  fraud_indicators: AnomalyPoint[];
+}
+
+export interface AnomalyPoint {
+  column: string;
+  value: number;
+  expected: number;
+  deviation: number;
+  severity: "high" | "medium" | "low";
+  description: string;
+}
+
+export interface ChartRecommendationsResponse {
+  recommendations: ChartRecommendation[];
+  dashboard_layout: Record<string, any>;
+}
+
+export interface ChartRecommendation {
+  chart_type: string;
+  column: string;
+  reasoning: string;
+  priority: number;
+}
+
+export interface NLQueryResponse {
+  sql: string;
+  results: Record<string, any>[];
+  explanation: string;
+}
+
+export interface SQLExplainResponse {
+  explanation: string;
+  breakdown: Record<string, any>;
+}

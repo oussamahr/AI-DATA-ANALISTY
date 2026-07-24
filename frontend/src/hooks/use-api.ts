@@ -103,6 +103,51 @@ export function useAssignRole() {
   });
 }
 
+export function useSuggestCleaningPlan() {
+  return useMutation({
+    mutationFn: (datasetId: string) => api.suggestCleaningPlan(datasetId),
+  });
+}
+
+export function useExecuteCleaningPlan() {
+  return useMutation({
+    mutationFn: ({ datasetId, plan }: { datasetId: string; plan: any }) =>
+      api.executeCleaningPlan(datasetId, plan),
+  });
+}
+
+export function useForecast() {
+  return useMutation({
+    mutationFn: ({ datasetId, request }: { datasetId: string; request: { column: string; periods: number; frequency?: string } }) =>
+      api.forecast(datasetId, request),
+  });
+}
+
+export function useDetectAnomalies() {
+  return useMutation({
+    mutationFn: (datasetId: string) => api.detectAnomalies(datasetId),
+  });
+}
+
+export function useRecommendCharts() {
+  return useMutation({
+    mutationFn: (datasetId: string) => api.recommendCharts(datasetId),
+  });
+}
+
+export function useNaturalLanguageQuery() {
+  return useMutation({
+    mutationFn: ({ datasetId, question }: { datasetId: string; question: string }) =>
+      api.naturalLanguageQuery(datasetId, question),
+  });
+}
+
+export function useExplainSQL() {
+  return useMutation({
+    mutationFn: (sql: string) => api.explainSQL(sql),
+  });
+}
+
 export function useDeleteDataset() {
   const queryClient = useQueryClient();
   return useMutation({
