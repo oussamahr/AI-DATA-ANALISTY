@@ -129,10 +129,10 @@ class AIAnalyticsService:
                 # If the direct LLM call fails (e.g., model/provider mismatch),
                 # try using the AI gateway as a fallback
                 from app.services.ai_gateway import get_ai_gateway
-                from app.services.ai_gateway.analytics.engine import AnalyticsEngine
+                from app.services.ai_gateway.analytics.engine import AIAnalyticsEngine
 
                 gateway = get_ai_gateway()
-                engine = AnalyticsEngine(gateway)
+                engine = AIAnalyticsEngine(gateway)
                 report = await engine.generate_insights(ds.id, user)
                 content = json.dumps({
                     "summary": report.summary,
