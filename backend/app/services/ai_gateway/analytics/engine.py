@@ -236,7 +236,7 @@ class AIAnalyticsEngine:
         ds = result.scalar_one_or_none()
         if not ds:
             raise AppException("Dataset not found", 404)
-        if user.tenant_id and ds.tenant_id != user.tenant_id:
+        if not user.is_superuser and user.tenant_id and ds.tenant_id != user.tenant_id:
             raise AppException("Access denied", 403)
         return ds
 

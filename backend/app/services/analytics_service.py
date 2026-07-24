@@ -42,7 +42,7 @@ class AnalyticsService:
         ds = result.scalar_one_or_none()
         if ds is None:
             raise AppException("Dataset not found", 404)
-        if user.tenant_id and ds.tenant_id != user.tenant_id:
+        if not user.is_superuser and user.tenant_id and ds.tenant_id != user.tenant_id:
             raise AppException("Access denied", 403)
         return ds
 
@@ -312,6 +312,6 @@ class AnalyticsService:
         if run is None:
             raise AppException("Analysis run not found", 404)
         ds = await self.db.get(Dataset, run.dataset_id)
-        if ds and user.tenant_id and ds.tenant_id != user.tenant_id:
+        if ds and not user.is_superuser and user.tenant_id and ds.tenant_id != user.tenant_id:
             raise AppException("Access denied", 403)
         return run
