@@ -108,34 +108,53 @@ class AIAnalyticsService:
 
             import openai
 
-            client = openai.AsyncOpenAI(api_key=settings.LLM_API_KEY)
+            # Build client with proper configuration
+            client_kwargs = {"api_key": settings.LLM_API_KEY}
+            if settings.LLM_BASE_URL:
+                client_kwargs["base_url"] = settings.LLM_BASE_URL
+            client = openai.AsyncOpenAI(**client_kwargs)
 
-            response = await client.chat.completions.create(
-                model=settings.LLM_MODEL,
-                messages=[
-                    {"role": "system", "content": SYSTEM_PROMPT},
-                    {"role": "user", "content": f"Analyze this dataset:\n\n{context}"},
-                ],
-                response_format={"type": "json_object"},
-                max_tokens=settings.LLM_MAX_TOKENS,
-                temperature=settings.LLM_TEMPERATURE,
-            )
-
-            content = response.choices[0].message.content or "{}"
             try:
-                insight_data = json.loads(content)
-            except json.JSONDecodeError:
-                insight_data = {
-                    "summary": "AI analysis completed",
-                    "insights": [
-                        {
-                            "type": "pattern",
-                            "severity": "low",
-                            "title": "Raw analysis",
-                            "description": content,
-                        }
+                response = await client.chat.completions.create(
+                    model=settings.LLM_MODEL,
+                    messages=[
+                        {"role": "system", "content": SYSTEM_PROMPT},
+                        {"role": "user", "content": f"Analyze this dataset:\n\n{context}"},
                     ],
-                }
+                    response_format={"type": "json_object"},
+                    max_tokens=settings.LLM_MAX_TOKENS,
+                    temperature=settings.LLM_TEMPERATURE,
+                )
+            except openai.BadRequestError as e:
+                # If the direct LLM call fails (e.g., model/provider mismatch),
+                # try using the AI gateway as a fallback
+                from app.services.ai_gateway import get_ai_gateway
+                from app.services.ai_gateway.analytics.engine import AnalyticsEngine
+
+                gateway = get_ai_gateway()
+                engine = AnalyticsEngine(gateway)
+                report = await engine.generate_insights(ds.id, user)
+                content = json.dumps({
+                    "summary": report.summary,
+                    "insights": [{"type": i.type, "severity": i.severity, "title": i.title, "description": i.description} for i in report.insights],
+                })
+                insight_data = json.loads(content)
+            else:
+                content = response.choices[0].message.content or "{}"
+                try:
+                    insight_data = json.loads(content)
+                except json.JSONDecodeError:
+                    insight_data = {
+                        "summary": "AI analysis completed",
+                        "insights": [
+                            {
+                                "type": "pattern",
+                                "severity": "low",
+                                "title": "Raw analysis",
+                                "description": content,
+                            }
+                        ],
+                    }
 
             result_data = {
                 "dataset_id": str(ds.id),
