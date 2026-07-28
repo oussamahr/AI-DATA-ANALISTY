@@ -109,6 +109,14 @@ class CleaningAction(BaseModel):
     estimated_rows_affected: int = 0
 
 
+class CleaningPlanResponse(BaseModel):
+    """Response model for LLM-generated cleaning plan."""
+    steps: list[CleaningAction]
+    execution_order: list[int]
+    rollback_plan: str
+    validation_queries: list[str]
+
+
 class CleaningPlan(BaseModel):
     """Executable data cleaning plan."""
     steps: list[CleaningAction]
@@ -300,6 +308,8 @@ class AIAnalyticsEngine:
             "correlation_matrix": corr_matrix,
             "sample_rows": sample,
             "memory_usage_mb": round(df.memory_usage(deep=True).sum() / 1024 / 1024, 2),
+            "missing_values": {col: int(df[col].isna().sum()) for col in df.columns},
+            "duplicates": int(df.duplicated().sum()),
         }
 
     # ==================== SMART DATASET ANALYSIS ====================
@@ -729,18 +739,18 @@ class AIAnalyticsEngine:
 
         response = await self.gateway.structured_generate(
             prompt=prompt,
-            response_model=dict,
+            response_model=CleaningPlanResponse,
             config=GenerationConfig(temperature=0.1, max_tokens=4096),
         )
 
-        steps_data = response[0].get("steps", [])
-        steps = [CleaningAction(**s) for s in steps_data]
+        plan_response = response[0]
+        steps = plan_response.steps
 
         return CleaningPlan(
             steps=steps,
-            execution_order=response[0].get("execution_order", list(range(1, len(steps)+1))),
-            rollback_plan=response[0].get("rollback_plan", "Restore from backup"),
-            validation_queries=response[0].get("validation_queries", []),
+            execution_order=plan_response.execution_order if plan_response.execution_order else list(range(1, len(steps)+1)),
+            rollback_plan=plan_response.rollback_plan if plan_response.rollback_plan else "Restore from backup",
+            validation_queries=plan_response.validation_queries if plan_response.validation_queries else [],
         )
 
     async def execute_cleaning_plan(
@@ -834,10 +844,28 @@ class AIAnalyticsEngine:
                 results["errors"].append(f"Step {step.operation} on {step.column}: {str(e)}")
 
         # Save cleaned dataset as new version
-        # For now, just return results
+        cleaned_file_id = uuid.uuid4()
+        cleaned_filename = f"cleaned_{ds.name}_{cleaned_file_id}.csv"
+        
+        # Determine storage path based on backend
+        if settings.STORAGE_BACKEND == "s3":
+            # For S3, we'd use the S3 storage client
+            # For now, fall back to local storage
+            upload_dir = Path(settings.STORAGE_PATH) / str(ds.tenant_id)
+        else:
+            upload_dir = Path(settings.STORAGE_PATH) / str(ds.tenant_id)
+        
+        upload_dir.mkdir(parents=True, exist_ok=True)
+        cleaned_path = upload_dir / cleaned_filename
+        
+        # Save as CSV
+        df.to_csv(cleaned_path, index=False)
+        
         results["original_shape"] = original_shape
         results["final_shape"] = df.shape
-
+        results["download_url"] = f"/api/v1/datasets/download/{cleaned_file_id}"
+        results["cleaned_file_name"] = cleaned_filename
+        
         return results
 
     # ==================== PREDICTIVE ANALYTICS ====================

@@ -237,6 +237,7 @@ class ContextBuilder:
                     logging.getLogger("context_builder").info(f"Cache hit for dataset {dataset_id}")
                     return DatasetContext.model_validate_json(cached)
             except Exception as e:
+                self._redis = False  # disable caching after a failed call
                 import logging
                 logging.getLogger("context_builder").warning(f"Cache read failed: {e}")
         
@@ -369,6 +370,7 @@ class ContextBuilder:
                 import logging
                 logging.getLogger("context_builder").info(f"Cached context for dataset {dataset_id}")
             except Exception as e:
+                self._redis = False  # disable caching after a failed call
                 import logging
                 logging.getLogger("context_builder").warning(f"Cache write failed: {e}")
         

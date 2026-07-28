@@ -38,6 +38,19 @@ def setup_exception_handlers(app: FastAPI):
     @app.exception_handler(AppException)
     async def app_exception_handler(request: Request, exc: AppException):
         request_id = getattr(request.state, "request_id", None)
+        # Log AppException at appropriate level - 4xx are warnings, 5xx are errors
+        # Use 'exc_message' instead of 'message' to avoid clashing with LogRecord's reserved 'message' attribute
+        log_extra = {
+            "exc_message": exc.message,
+            "status_code": exc.status_code,
+            "request_id": request_id,
+            "path": request.url.path,
+            "method": request.method,
+        }
+        if exc.status_code >= 500:
+            logger.error("AppException", extra=log_extra)
+        else:
+            logger.warning("AppException", extra=log_extra)
         return JSONResponse(
             status_code=exc.status_code,
             content={

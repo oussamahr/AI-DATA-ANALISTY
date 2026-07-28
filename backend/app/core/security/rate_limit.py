@@ -79,15 +79,29 @@ def parse_rate_limit(rate: str) -> tuple[int, int]:
     return count, window
 
 
+def _get_user_or_ip(request: Request) -> str:
+    """Extract a rate-limit key from the authenticated user or fall back to IP."""
+    user = getattr(request.state, "user", None)
+    if user and hasattr(user, "id"):
+        return f"user:{user.id}"
+    client_host = request.client.host if request.client else "unknown"
+    return f"ip:{client_host}"
+
+
 async def rate_limit_dependency(rate: str, key_prefix: str, request: Request):
+    """Rate limit based on authenticated user ID (or IP if unauthenticated).
+
+    This prevents a single user from bypassing limits by rotating IPs,
+    and prevents an attacker from exhausting another user's quota.
+    """
     if settings.is_testing():
         return
     count, window = parse_rate_limit(rate)
-    client_host = request.client.host if request.client else "unknown"
-    key = f"rl:{key_prefix}:{client_host}"
+    key = f"rl:{key_prefix}:{_get_user_or_ip(request)}"
     allowed = await _limiter.check(key, count, window)
     if not allowed:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Rate limit exceeded",
+            headers={"Retry-After": str(window)},
         )

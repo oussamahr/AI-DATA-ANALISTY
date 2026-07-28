@@ -81,6 +81,10 @@ async def login(
     )
     
     if settings.SESSION_COOKIE_ENABLED:
+        # Session fixation protection: revoke any existing session before creating a new one
+        existing_session_id = request.cookies.get(settings.SESSION_COOKIE_NAME)
+        if existing_session_id:
+            await get_session_store().revoke_session(existing_session_id)
         session = await get_session_store().create_session(str(user.id))
         response.set_cookie(
             key=settings.SESSION_COOKIE_NAME,
@@ -192,9 +196,11 @@ async def change_password(
 @router.post("/verify-email")
 async def verify_email(
     data: VerifyEmailRequest,
+    request: Request,
     auth_service: AuthService = Depends(),
     _: bool = Depends(require_auth_mode("local")),
 ):
+    await rate_limit_dependency("10/minute", "auth_verify_email", request)
     await auth_service.verify_email(data.token)
     return MessageResponse(message="Email verified successfully")
 
@@ -202,17 +208,21 @@ async def verify_email(
 @router.post("/resend-verification")
 async def resend_verification(
     data: ResendVerificationRequest,
+    request: Request,
     _: bool = Depends(require_auth_mode("local")),
 ):
+    await rate_limit_dependency("3/hour", "auth_resend_verification", request)
     return MessageResponse(message="If that email exists, a verification link has been sent")
 
 
 @router.post("/forgot-password")
 async def forgot_password(
     data: ForgotPasswordRequest,
+    request: Request,
     auth_service: AuthService = Depends(),
     _: bool = Depends(require_auth_mode("local")),
 ):
+    await rate_limit_dependency("3/hour", "auth_forgot_password", request)
     await auth_service.request_password_reset(data.email)
     return MessageResponse(message="If that email exists, a reset link has been sent")
 
@@ -220,9 +230,11 @@ async def forgot_password(
 @router.post("/reset-password")
 async def reset_password(
     data: ResetPasswordRequest,
+    request: Request,
     auth_service: AuthService = Depends(),
     _: bool = Depends(require_auth_mode("local")),
 ):
+    await rate_limit_dependency("10/minute", "auth_reset_password", request)
     await auth_service.reset_password(data.token, data.new_password)
     return MessageResponse(message="Password reset successfully")
 
@@ -238,6 +250,10 @@ async def oidc_login(
     access_token, refresh_token, user = await oidc_service.login(data.id_token)
     csrf_token: str | None = None
     if settings.SESSION_COOKIE_ENABLED:
+        # Session fixation protection: revoke any existing session before creating a new one
+        existing_session_id = request.cookies.get(settings.SESSION_COOKIE_NAME)
+        if existing_session_id:
+            await get_session_store().revoke_session(existing_session_id)
         session = await get_session_store().create_session(str(user.id))
         response.set_cookie(
             key=settings.SESSION_COOKIE_NAME,

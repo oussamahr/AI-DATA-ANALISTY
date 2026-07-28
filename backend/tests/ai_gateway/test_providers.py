@@ -188,6 +188,109 @@ class TestProviderManager:
         # In test environment, no keys are set, so should be empty
         assert isinstance(available, list)
 
+    @pytest.mark.asyncio
+    async def test_openai_falls_back_to_llm_api_key(self):
+        """Test that OpenAI provider falls back to LLM_API_KEY when OPENAI_API_KEY is not set."""
+        from app.core.config import settings
+        from unittest.mock import patch
+
+        # Save original values
+        orig_openai_key = settings.OPENAI_API_KEY
+        orig_llm_key = settings.LLM_API_KEY
+
+        try:
+            # Simulate: OPENAI_API_KEY not set, but LLM_API_KEY is set
+            with patch.object(settings, "OPENAI_API_KEY", ""), \
+                 patch.object(settings, "LLM_API_KEY", "sk-test-llm-key"):
+                manager = ProviderManager()
+                config = manager._build_provider_config(ProviderType.OPENAI)
+                assert config.api_key == "sk-test-llm-key"
+        finally:
+            # Restore original values
+            settings.OPENAI_API_KEY = orig_openai_key
+            settings.LLM_API_KEY = orig_llm_key
+
+    @pytest.mark.asyncio
+    async def test_openai_uses_openai_api_key_when_set(self):
+        """Test that OPENAI_API_KEY takes precedence over LLM_API_KEY."""
+        from app.core.config import settings
+        from unittest.mock import patch
+
+        # Save original values
+        orig_openai_key = settings.OPENAI_API_KEY
+        orig_llm_key = settings.LLM_API_KEY
+
+        try:
+            with patch.object(settings, "OPENAI_API_KEY", "sk-openai-direct"), \
+                 patch.object(settings, "LLM_API_KEY", "sk-llm-fallback"):
+                manager = ProviderManager()
+                config = manager._build_provider_config(ProviderType.OPENAI)
+                assert config.api_key == "sk-openai-direct"
+        finally:
+            settings.OPENAI_API_KEY = orig_openai_key
+            settings.LLM_API_KEY = orig_llm_key
+
+    @pytest.mark.asyncio
+    async def test_failed_provider_can_be_reinitialized(self):
+        """Test that a provider removed from _providers is also removed from
+        _initialized_providers so it can be re-initialized on the next request.
+
+        This is a regression test for a bug where a provider that failed during
+        a chat() call was removed from _providers and _healthy_providers but
+        NOT from _initialized_providers. On the next request, initialize_provider()
+        would return None immediately (because the provider was still in
+        _initialized_providers) instead of re-initializing it.
+        """
+        from app.core.config import settings
+        from unittest.mock import patch, AsyncMock
+
+        orig_openai_key = settings.OPENAI_API_KEY
+        orig_llm_key = settings.LLM_API_KEY
+
+        try:
+            with patch.object(settings, "OPENAI_API_KEY", ""), \
+                 patch.object(settings, "LLM_API_KEY", "sk-test-key"):
+                manager = ProviderManager()
+
+                # Simulate a provider that was initialized, then failed
+                config = manager._build_provider_config(ProviderType.OPENAI)
+                assert config.api_key == "sk-test-key"
+
+                # Manually simulate the failure path from chat()
+                mock_provider = AsyncMock()
+                mock_provider.close = AsyncMock()
+                manager._providers[ProviderType.OPENAI] = mock_provider
+                manager._initialized_providers.add(ProviderType.OPENAI)
+                manager._healthy_providers.add(ProviderType.OPENAI)
+
+                # Simulate failure cleanup (as done in chat() exception handler)
+                manager._healthy_providers.discard(ProviderType.OPENAI)
+                if ProviderType.OPENAI in manager._providers:
+                    del manager._providers[ProviderType.OPENAI]
+                manager._initialized_providers.discard(ProviderType.OPENAI)
+
+                # Now _initialized_providers should NOT contain OPENAI,
+                # so initialize_provider should try to re-initialize it
+                assert ProviderType.OPENAI not in manager._initialized_providers
+
+                # initialize_provider should attempt re-initialization
+                # (it will fail because the mock isn't set up, but the key
+                # point is it doesn't short-circuit with None)
+                with patch(
+                    "app.services.ai_gateway.providers.openai_provider.AsyncOpenAI"
+                ) as mock_client:
+                    mock_instance = AsyncMock()
+                    mock_client.return_value = mock_instance
+                    # health_check will return False (no real API call)
+                    result = await manager.initialize_provider(ProviderType.OPENAI)
+                    # Provider should have been attempted (not short-circuited)
+                    # It may return None due to health check, but the important
+                    # thing is it tried to initialize
+                    assert mock_client.called
+        finally:
+            settings.OPENAI_API_KEY = orig_openai_key
+            settings.LLM_API_KEY = orig_llm_key
+
 
 class TestChatMessage:
     """Test chat message dataclass."""

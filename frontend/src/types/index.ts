@@ -411,6 +411,12 @@ export interface CleaningExecuteResponse {
   success: boolean;
   rows_affected: number;
   cleaned_data_preview: Record<string, any>[];
+  download_url?: string;
+  cleaned_file_name?: string;
+  steps_executed?: string[];
+  errors?: string[];
+  original_shape?: number[];
+  final_shape?: number[];
 }
 
 export interface ForecastResponse {

@@ -148,51 +148,110 @@ class AIGateway:
         provider_type: Optional[ProviderType] = None,
         system_prompt: Optional[str] = None,
     ) -> tuple[Any, ChatResponse]:
-        """
-        Generate structured output using JSON schema.
+        """Generate structured output using JSON schema.
 
         Uses provider's JSON mode or function calling for structured output.
+        Falls back from strict json_schema to json_object to plain text if
+        the provider doesn't support the requested format.
         """
         from pydantic import BaseModel
 
-        if not issubclass(response_model, BaseModel):
-            raise ValueError("response_model must be a Pydantic BaseModel")
-
-        schema = response_model.model_json_schema()
-
-        # Configure for structured output
-        config = config or self.default_config
-        config.response_format = {
-            "type": "json_schema",
-            "json_schema": {
-                "name": response_model.__name__,
-                "strict": True,
-                "schema": schema,
-            },
-        }
+        if response_model is dict:
+            # Handle dict as a special case - use a generic JSON schema
+            schema = {"type": "object"}
+            model_name = "GenericJSON"
+            use_dict = True
+        elif not issubclass(response_model, BaseModel):
+            raise ValueError("response_model must be a Pydantic BaseModel or dict")
+        else:
+            schema = response_model.model_json_schema()
+            model_name = response_model.__name__
+            use_dict = False
 
         messages = []
         if system_prompt:
             messages.append(ChatMessage(role=MessageRole.SYSTEM, content=system_prompt))
         messages.append(ChatMessage(role=MessageRole.USER, content=prompt))
 
-        response = await self.chat(messages=messages, config=config, provider_type=provider_type)
+        # Try with strict json_schema first (OpenAI-supported). If that fails
+        # (e.g. OpenRouter doesn't support strict schema), fall back to
+        # json_object, then to plain text with JSON extraction.
+        config = config or self.default_config
+        config_copy = GenerationConfig(
+            temperature=config.temperature,
+            max_tokens=config.max_tokens,
+            top_p=config.top_p,
+            top_k=config.top_k,
+            stop_sequences=list(config.stop_sequences),
+            presence_penalty=config.presence_penalty,
+            frequency_penalty=config.frequency_penalty,
+            response_format=None,
+            seed=config.seed,
+        )
 
-        # Parse response
+        # Attempt 1: strict json_schema
+        config_copy.response_format = {
+            "type": "json_schema",
+            "json_schema": {
+                "name": model_name,
+                "strict": True,
+                "schema": schema,
+            },
+        }
+        try:
+            response = await self.chat(messages=messages, config=config_copy, provider_type=provider_type)
+            parsed = self._parse_structured_response(response, response_model, schema, use_dict)
+            return parsed, response
+        except (RuntimeError, ValueError) as e:
+            logger.warning(
+                f"structured_generate: json_schema attempt failed ({e}), falling back to json_object"
+            )
+
+        # Attempt 2: json_object (more widely supported)
+        config_copy.response_format = {"type": "json_object"}
+        try:
+            response = await self.chat(messages=messages, config=config_copy, provider_type=provider_type)
+            parsed = self._parse_structured_response(response, response_model, schema, use_dict)
+            return parsed, response
+        except (RuntimeError, ValueError) as e:
+            logger.warning(
+                f"structured_generate: json_object attempt failed ({e}), falling back to plain text"
+            )
+
+        # Attempt 3: plain text (no response_format), extract JSON from response
+        config_copy.response_format = None
+        response = await self.chat(messages=messages, config=config_copy, provider_type=provider_type)
+        parsed = self._parse_structured_response(response, response_model, schema, use_dict)
+        return parsed, response
+
+    def _parse_structured_response(
+        self,
+        response: ChatResponse,
+        response_model: type,
+        schema: dict,
+        use_dict: bool,
+    ) -> Any:
+        """Parse a structured response, extracting JSON if needed."""
         import json
 
         try:
-            parsed = response_model.model_validate_json(response.content)
-        except json.JSONDecodeError:
+            if use_dict:
+                parsed = json.loads(response.content)
+            else:
+                parsed = response_model.model_validate_json(response.content)
+        except (json.JSONDecodeError, ValueError):
             # Try to extract JSON from response
             try:
                 start = response.content.index("{")
                 end = response.content.rindex("}") + 1
-                parsed = response_model.model_validate_json(response.content[start:end])
+                if use_dict:
+                    parsed = json.loads(response.content[start:end])
+                else:
+                    parsed = response_model.model_validate_json(response.content[start:end])
             except (ValueError, json.JSONDecodeError):
                 raise ValueError(f"Failed to parse structured response: {response.content}")
 
-        return parsed, response
+        return parsed
 
     # Embeddings
 

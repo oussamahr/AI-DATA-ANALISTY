@@ -321,3 +321,101 @@ class TestProfileWithDifferentDtypes:
         assert cols["cats"]["dtype"] == "categorical"
         assert cols["texts"]["dtype"] == "text"
         assert cols["dates"]["dtype"] == "datetime"
+
+
+class TestAIInsightsErrorHandling:
+    """Regression: a non-400 LLM error (auth/network) must fall back to the
+    AI gateway and NOT be masked as a generic HTTP 400."""
+
+    async def test_llm_auth_error_falls_back_to_gateway(
+        self,
+        client: AsyncClient,
+        auth_headers: dict[str, str],
+        uploaded_dataset: Dataset,
+        monkeypatch: pytest.MonkeyPatch,
+    ):
+        import openai
+        from datetime import UTC, datetime
+        from uuid import UUID
+
+        from app.services.ai_gateway.analytics.engine import Insight, InsightsReport
+
+        # 1) Make the direct OpenAI/Gemini call fail with an *AuthenticationError*
+        #    (which is NOT a subclass of BadRequestError). Previously this escaped
+        #    the narrow `except openai.BadRequestError`, hit the broad
+        #    `except Exception`, and got re-raised as AppException(status_code=400).
+        class _FakeCompletions:
+            async def create(self, **kwargs):
+                # Simulate a provider auth/network failure. We raise the base
+                # openai.OpenAIError (not AuthenticationError) because that
+                # subclass's constructor is fragile; the base builds cleanly and
+                # IS caught by `except openai.OpenAIError`.
+                raise openai.OpenAIError("Simulated provider auth/network failure")
+
+        class _FakeChat:
+            completions = _FakeCompletions()
+
+        class _FakeClient:
+            chat = _FakeChat()
+
+        monkeypatch.setattr(
+            "openai.AsyncOpenAI",
+            lambda *a, **k: _FakeClient(),
+        )
+
+        # 2) Stub the AI gateway fallback so it returns a valid InsightsReport
+        #    without doing any real network/provider work.
+        #    - get_ai_gateway() must return a dummy (the real one builds
+        #      providers and crashes in a no-network test env).
+        #    - AIAnalyticsEngine is imported *locally* inside the service's
+        #      except block, so we replace the class on its home module.
+        from app.services import ai_gateway as ag_module
+        from app.services.ai_gateway.analytics import engine as engine_module
+        from app.services.ai_gateway.analytics.engine import Insight, InsightsReport
+
+        class _DummyGateway:
+            pass
+
+        monkeypatch.setattr(ag_module, "get_ai_gateway", lambda: _DummyGateway())
+
+        class _StubEngine(engine_module.AIAnalyticsEngine):
+            def __init__(self, *a, **k):
+                pass
+
+            async def generate_insights(self, dataset_id, user, max_insights=10):
+                return InsightsReport(
+                    dataset_id=UUID(str(uploaded_dataset.id)),
+                    insights=[
+                        Insight(
+                            type="pattern",
+                            severity="low",
+                            title="Fallback insight",
+                            description="Produced by gateway fallback",
+                        )
+                    ],
+                    summary="Fallback summary",
+                    generated_at=datetime.now(UTC),
+                )
+
+        monkeypatch.setattr(engine_module, "AIAnalyticsEngine", _StubEngine)
+
+        # 3) Isolate from the audit logger (DB) so the test only exercises the
+        #    insights fallback logic.
+        async def _noop(*a, **k):
+            return None
+
+        monkeypatch.setattr(
+            "app.core.security.audit.AuditLogger.create", _noop
+        )
+
+        response = await client.post(
+            f"/api/v1/analytics/insights/{uploaded_dataset.id}?async=false",
+            headers=auth_headers,
+        )
+        # Must NOT be a 400 (the original bug). Either success (200) via the
+        # fallback, or a 5xx with the real error surfaced — but never a masked 400.
+        assert response.status_code != 400, response.text
+        assert response.status_code == 200
+        data = response.json()
+        assert data["summary"] == "Fallback summary"
+        assert data["insights"][0]["title"] == "Fallback insight"

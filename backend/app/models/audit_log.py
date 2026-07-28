@@ -21,6 +21,8 @@ class AuditLog(Base):
     tenant_id = Column(Uuid(), ForeignKey("tenants.id"), nullable=True, index=True)
     ip_address = Column(String(45), nullable=True)
     user_agent = Column(String(500), nullable=True)
+    method = Column(String(10), nullable=True)
+    path = Column(String(500), nullable=True)
     details = Column(JSON, default=dict)
 
     actor = relationship("User", lazy="selectin")

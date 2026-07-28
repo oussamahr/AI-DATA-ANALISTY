@@ -2,7 +2,6 @@ import logging
 
 from fastapi import Request, Response
 from slowapi import Limiter
-from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
@@ -13,6 +12,7 @@ _limiter = Limiter(key_func=get_remote_address)
 
 
 def _get_user_or_ip(request: Request) -> str:
+    """Extract a rate-limit key from the authenticated user or fall back to IP."""
     user = getattr(request.state, "user", None)
     if user and hasattr(user, "id"):
         return f"user:{user.id}"

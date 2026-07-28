@@ -141,6 +141,8 @@ class CleaningExecuteResponse(BaseModel):
     errors: list[str]
     original_shape: list[int]
     final_shape: list[int]
+    download_url: Optional[str] = None
+    cleaned_file_name: Optional[str] = None
 
 
 class ForecastRequest(BaseModel):
@@ -478,14 +480,29 @@ async def suggest_cleaning_plan(
     engine: AIAnalyticsEngine = Depends(get_ai_analytics_engine),
 ):
     """Generate executable data cleaning plan."""
-    plan = await engine.suggest_cleaning_plan(dataset_id, current_user)
-
-    return CleaningPlanRequest(
-        steps=[CleaningStepRequest(**s.model_dump()) for s in plan.steps],
-        execution_order=plan.execution_order,
-        rollback_plan=plan.rollback_plan,
-        validation_queries=plan.validation_queries,
-    )
+    try:
+        plan = await engine.suggest_cleaning_plan(dataset_id, current_user)
+        return CleaningPlanRequest(
+            steps=[CleaningStepRequest(**s.model_dump()) for s in plan.steps],
+            execution_order=plan.execution_order,
+            rollback_plan=plan.rollback_plan,
+            validation_queries=plan.validation_queries,
+        )
+    except Exception as e:
+        # Any AI-provider or parsing failure (RuntimeError from the gateway,
+        # ValueError from structured parsing, pydantic ValidationError when
+        # building the response, etc.) should surface as a clean error rather
+        # than a 500. The most common cause is free-tier token/quota limits on
+        # every configured provider.
+        detail = str(e)
+        if "All providers failed" in detail or "unavailable" in detail or "parse" in detail.lower():
+            detail = (
+                "AI provider unavailable: every configured provider is either "
+                "unconfigured or over its free-tier limit for this request. "
+                "Add OpenRouter credits or a Gemini key with quota to enable "
+                "AI-powered cleaning for large datasets."
+            )
+        raise AppException(detail, status_code=502)
 
 
 @router.post("/cleaning/execute/{dataset_id}", response_model=CleaningExecuteResponse)
@@ -1234,6 +1251,72 @@ Instructions:
             
             # Step 4: Checking results
             yield "data: {\"state\": \"thinking\", \"content\": \"Checking results...\", \"done\": false}\n\n"
+            
+            # Step 5: If user asked for data cleaning, execute the cleaning plan and provide download link
+            user_msg_lower = request.message.lower()
+            is_cleaning_request = any(
+                keyword in user_msg_lower
+                for keyword in ["clean", "remove duplicates", "handle missing", "fix data type", "data cleaning"]
+            )
+            
+            if is_cleaning_request:
+                try:
+                    yield "data: {\"state\": \"thinking\", \"content\": \"Executing data cleaning...\", \"done\": false}\n\n"
+                    
+                    cleaning_plan = await engine.suggest_cleaning_plan(dataset_id, current_user)
+                    from app.services.ai_gateway.analytics.engine import CleaningPlan, CleaningAction
+                    cleaning_plan_obj = CleaningPlan(
+                        steps=[CleaningAction(**s.model_dump()) for s in cleaning_plan.steps],
+                        execution_order=cleaning_plan.execution_order,
+                        rollback_plan=cleaning_plan.rollback_plan,
+                        validation_queries=cleaning_plan.validation_queries,
+                    )
+                    cleaning_result = await engine.execute_cleaning_plan(dataset_id, current_user, cleaning_plan_obj)
+                    
+                    # Send cleaning result as a structured chunk
+                    cleaning_data = StreamChatChunk(
+                        content="",
+                        done=False,
+                        conversation_id=conv_id_str,
+                        model=received_model,
+                        provider=received_provider,
+                        state="cleaning_complete",
+                        error_detail=json.dumps({
+                            "steps_executed": cleaning_result.get("steps_executed", []),
+                            "rows_affected": cleaning_result.get("rows_affected", 0),
+                            "errors": cleaning_result.get("errors", []),
+                            "original_shape": cleaning_result.get("original_shape", []),
+                            "final_shape": cleaning_result.get("final_shape", []),
+                            "download_url": cleaning_result.get("download_url", ""),
+                            "cleaned_file_name": cleaning_result.get("cleaned_file_name", ""),
+                        }),
+                    )
+                    yield f"data: {cleaning_data.model_dump_json()}\n\n"
+                    
+                    # Also send a user-friendly message
+                    friendly_msg = "Data cleaning complete! I've cleaned the dataset and saved the results. "
+                    if cleaning_result.get("download_url"):
+                        friendly_msg += f"You can download the cleaned dataset here: {cleaning_result['download_url']}"
+                    
+                    friendly_data = StreamChatChunk(
+                        content=friendly_msg,
+                        done=False,
+                        conversation_id=conv_id_str,
+                        model=received_model,
+                        provider=received_provider,
+                    )
+                    yield f"data: {friendly_data.model_dump_json()}\n\n"
+                    
+                except Exception as e:
+                    logger.error(f"Cleaning execution failed: {e}")
+                    error_data = StreamChatChunk(
+                        content="",
+                        done=False,
+                        conversation_id=conv_id_str,
+                        state="error",
+                        error_detail=f"Failed to execute cleaning: {str(e)}",
+                    )
+                    yield f"data: {error_data.model_dump_json()}\n\n"
             
             # Store assistant message
             await memory.add_message(

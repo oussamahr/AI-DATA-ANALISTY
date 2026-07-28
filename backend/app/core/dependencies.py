@@ -92,18 +92,21 @@ async def get_current_user(
     if credentials is not None:
         user = await _resolve_bearer_user(credentials.credentials, db)
         if user is not None and user.is_active:
+            request.state.user = user
             return user
 
     # Try session cookie if enabled
     user = await _resolve_session_user(request, db)
     if user is not None:
+        request.state.user = user
         return user
-    
+
     # Try access token from httpOnly cookie
     access_token = request.cookies.get(settings.ACCESS_TOKEN_COOKIE_NAME)
     if access_token:
         user = await _resolve_bearer_user(access_token, db)
         if user is not None and user.is_active:
+            request.state.user = user
             return user
 
     raise HTTPException(
@@ -121,20 +124,23 @@ async def get_optional_user(
     if credentials is not None:
         user = await _resolve_bearer_user(credentials.credentials, db)
         if user is not None and user.is_active:
+            request.state.user = user
             return user
-    
+
     # Try session cookie if enabled
     user = await _resolve_session_user(request, db)
     if user is not None:
+        request.state.user = user
         return user
-    
+
     # Try access token from httpOnly cookie
     access_token = request.cookies.get(settings.ACCESS_TOKEN_COOKIE_NAME)
     if access_token:
         user = await _resolve_bearer_user(access_token, db)
         if user is not None and user.is_active:
+            request.state.user = user
             return user
-    
+
     return None
 
 

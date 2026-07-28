@@ -1,4 +1,5 @@
 import json
+import logging
 import uuid
 from datetime import UTC, datetime
 
@@ -15,6 +16,8 @@ from app.models.dataset import Dataset
 from app.models.user import User
 from app.services.analytics_service import _load_dataframe
 from app.services.post_query_redactor import redactor
+
+logger = logging.getLogger(__name__)
 
 SYSTEM_PROMPT = """You are a data analyst AI. Given dataset metadata and a sample of rows, provide structured insights.
 Focus on:
@@ -114,6 +117,7 @@ class AIAnalyticsService:
                 client_kwargs["base_url"] = settings.LLM_BASE_URL
             client = openai.AsyncOpenAI(**client_kwargs)
 
+            content = None
             try:
                 response = await client.chat.completions.create(
                     model=settings.LLM_MODEL,
@@ -125,9 +129,15 @@ class AIAnalyticsService:
                     max_tokens=settings.LLM_MAX_TOKENS,
                     temperature=settings.LLM_TEMPERATURE,
                 )
-            except openai.BadRequestError as e:
-                # If the direct LLM call fails (e.g., model/provider mismatch),
-                # try using the AI gateway as a fallback
+            except openai.OpenAIError as e:
+                # Any OpenAI/Gemini-compatible error (auth, rate limit, network,
+                # model/provider mismatch, etc.) — fall back to the AI gateway
+                # which has provider priority + automatic failover built in.
+                logger.warning(
+                    "Direct LLM call failed (status %s), falling back to AI gateway: %s",
+                    getattr(e, "status_code", "n/a"),
+                    e,
+                )
                 from app.services.ai_gateway import get_ai_gateway
                 from app.services.ai_gateway.analytics.engine import AIAnalyticsEngine
 
@@ -138,23 +148,24 @@ class AIAnalyticsService:
                     "summary": report.summary,
                     "insights": [{"type": i.type, "severity": i.severity, "title": i.title, "description": i.description} for i in report.insights],
                 })
-                insight_data = json.loads(content)
-            else:
+
+            if content is None:
                 content = response.choices[0].message.content or "{}"
-                try:
-                    insight_data = json.loads(content)
-                except json.JSONDecodeError:
-                    insight_data = {
-                        "summary": "AI analysis completed",
-                        "insights": [
-                            {
-                                "type": "pattern",
-                                "severity": "low",
-                                "title": "Raw analysis",
-                                "description": content,
-                            }
-                        ],
-                    }
+
+            try:
+                insight_data = json.loads(content)
+            except json.JSONDecodeError:
+                insight_data = {
+                    "summary": "AI analysis completed",
+                    "insights": [
+                        {
+                            "type": "pattern",
+                            "severity": "low",
+                            "title": "Raw analysis",
+                            "description": content,
+                        }
+                    ],
+                }
 
             result_data = {
                 "dataset_id": str(ds.id),
